@@ -87,3 +87,28 @@ no 0.60.x build downloads them: `ggml-tiny.en.bin`, `ggml-small.en.bin`,
 (the archive carries it), plus `translate-pack-nllb200-int8.zip` (folded into
 `subtitles-pack.zip` in 0.53). An alpha from 0.51-0.55 would still ask for those
 URLs; 0.53 and later use the pack above.
+
+## Checks
+
+Two rules keep the downloads working, both run by `check-manifests.py` and by
+`.github/workflows/manifests.yml`, with a pre-push hook for the first:
+
+- **The tree carries documentation only.** `python check-manifests.py` fails on any
+  `*.zip`, `*.bin`, `*.pkl`, `*.onnx`, `*.pt`, `*.gguf` or `*.manifest.json` in the
+  repository, and on any file over 5 MB. A manifest copied in here would be a
+  second copy of the release's, which nothing regenerates — drift frozen into
+  history, and a 1.7 GiB archive is not a commit.
+- **Each release's manifests match its assets.**
+  `python check-manifests.py --release pack-2026-11-25` (or `latest`) reads the
+  release through the GitHub API and compares every `*.manifest.json` with the
+  archive it names: the sha256 GitHub stores for the asset against `zip_sha256`,
+  and the asset size against `zip_bytes`. Nothing is downloaded — a 2 GiB fetch in
+  CI would be slow and flaky, and the digest the service holds is the same number.
+  CI runs this on `release: published` and on demand.
+
+The failure this catches is the one that actually happens here: an archive
+re-uploaded under the same name while its manifest still names the old bytes. The
+player pins size and SHA-256 in `ComputePackService`, so a user would otherwise
+meet it as `the download did not match its published SHA-256, so it was discarded`.
+
+Install the hook once per clone: `git config core.hooksPath .githooks`.

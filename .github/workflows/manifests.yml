@@ -1,0 +1,59 @@
+name: manifests
+
+# Two different invariants, because this repository is not shaped like the
+# language-pack one: the packs are release assets, not files in git.
+#
+#   tree    - the git tree stays documentation only. A manifest committed here
+#             would be a second copy of the release's, which nothing regenerates.
+#   release - each release's *.manifest.json matches the archive it names, using
+#             the sha256 GitHub stores per asset (no 2 GiB download).
+#
+# A re-uploaded archive under the same name is the real way this store drifts,
+# and it fails the release job; the player then discards the download with
+# "the download did not match its published SHA-256".
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check, or "latest"
+        required: false
+        default: latest
+
+permissions:
+  contents: read
+
+jobs:
+  tree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pack bytes belong in a release, not in the tree
+        run: python check-manifests.py
+
+  release:
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || 'latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Manifests match the assets they describe
+        run: python check-manifests.py --release "$TAG"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

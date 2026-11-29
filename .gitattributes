@@ -1,0 +1,7 @@
+# Git runs the hook and CI runs the script: a CRLF copy of either fails before
+# it checks anything.
+*.sh text eol=lf
+.githooks/* text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+.gitattributes text eol=lf

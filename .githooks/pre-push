@@ -1,0 +1,81 @@
+#!/bin/sh
+# Refuse a push that puts a pack, a model or a manifest into the tree.
+#
+# Install it once per clone:
+#   git config core.hooksPath .githooks
+#
+# This repository keeps its bytes in releases: the archives are 1.6-1.9 GiB, which
+# git cannot carry well and nobody can fetch, and a `*.manifest.json` copied into
+# the tree would immediately disagree with the release it came from, because
+# nothing regenerates it here. CI runs the same check; this stops the push first.
+#
+# It checks the commits the push delivers, not the working tree, so a stray file
+# on disk neither blocks a good push nor hides a bad commit.
+#
+# `git push --no-verify` skips it.
+
+MAX_BYTES=5242880
+
+deleting_only=yes
+checked=0
+failed=0
+
+check_commit() {
+    commit=$1
+
+    bad=$(git ls-tree -r -l "$commit" | awk '
+        {
+            size = $4
+            $1 = $2 = $3 = $4 = ""
+            sub(/^ +/, "")
+            name = $0
+            lower = tolower(name)
+            if (lower ~ /\.(zip|bin|pkl|onnx|pt|gguf|manifest\.json)$/) {
+                print "FAIL " name ": a pack or a manifest belongs in a release, not in the tree"
+            } else if (size + 0 > '"$MAX_BYTES"') {
+                print "FAIL " name ": " size " B is larger than any document here has reason to be"
+            }
+        }')
+
+    if [ -n "$bad" ]; then
+        printf '%s\n' "$bad" >&2
+        echo "pre-push: commit $(git rev-parse --short "$commit") adds bytes to the tree." >&2
+        return 1
+    fi
+    return 0
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in
+        0000000000000000000000000000000000000000)
+            # Deleting a ref publishes nothing.
+            continue
+            ;;
+    esac
+    deleting_only=no
+
+    if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+        range=$(git rev-list "$local_sha" --not --remotes 2>/dev/null)
+        [ -n "$range" ] || range=$local_sha
+    else
+        range=$(git rev-list "$remote_sha..$local_sha" 2>/dev/null)
+    fi
+
+    for commit in $range; do
+        checked=$((checked + 1))
+        if ! check_commit "$commit"; then
+            failed=1
+        fi
+    done
+done
+
+[ "$deleting_only" = yes ] && exit 0
+
+if [ "$failed" -ne 0 ]; then
+    echo >&2
+    echo "pre-push: upload packs and manifests to a release; the tree carries documentation only." >&2
+    exit 1
+fi
+
+[ "$checked" -gt 0 ] && printf 'pre-push: %s commit(s) carry no packs\n' "$checked"
+exit 0
